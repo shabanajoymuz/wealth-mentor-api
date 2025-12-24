@@ -1,0 +1,114 @@
+parameters:
+  - name: dbHost
+    type: string
+  - name: dbAdminUser
+    type: string
+  - name: dbAdminPassword
+    type: string
+  - name: dbName
+    type: string
+  - name: dbUser
+    type: string
+  - name: dbUserPassword
+    type: string
+  - name: dbRole
+    type: string
+  - name: dbSchema
+    type: string
+  - name: resourceGroup
+    type: string
+  - name: dbServerName
+    type: string
+  - name: dropOldSchema
+    type: string
+    default: 'false'
+
+
+steps:
+
+- task: Bash@3
+  displayName: Test PostgreSQL Connectivity from Self-Hosted Agent
+  inputs:
+    targetType: 'inline'
+    script: |
+      echo "=========================================="
+      echo "Testing PostgreSQL Connectivity"
+      echo "=========================================="
+      echo "Agent: $(Agent.Name)"
+      echo "Agent Machine: $(Agent.MachineName)"
+      echo "Database Host: $(dbHost)"
+      echo "Database Name: $(dbName)"
+      echo "Admin User: $(dbAdminUser)"
+      echo "=========================================="
+      
+      export DB_HOST="$(dbHost)"
+      export DB_NAME="$(dbName)"
+      export DB_ADMIN_USER="$(dbAdminUser)"
+      export DB_ADMIN_PASSWORD="$(dbAdminPassword)"
+      export PGPASSWORD="$DB_ADMIN_PASSWORD"
+      export PGSSLMODE="require"
+
+      echo ""
+      echo "Attempting connection..."
+      
+      if /usr/bin/psql -h "$DB_HOST" -p 5432 -d "$DB_NAME" -U "$DB_ADMIN_USER" -c "SELECT version();" 2>&1; then
+        echo ""
+        echo "=========================================="
+        echo "✓ CONNECTIVITY STATUS: SUCCESS"
+        echo "=========================================="
+        echo "Connection to Azure PostgreSQL successful!"
+        echo "Agent can reach the database server."
+        echo "=========================================="
+      else
+        echo ""
+        echo "=========================================="
+        echo "✗ CONNECTIVITY STATUS: FAILED"
+        echo "=========================================="
+        echo "Unable to connect to Azure PostgreSQL."
+        echo "Possible issues:"
+        echo "  - Firewall rules blocking agent IP"
+        echo "  - Network connectivity problems"
+        echo "  - Invalid credentials"
+        echo "  - SSL/TLS configuration issues"
+        echo "=========================================="
+        exit 1
+      fi
+
+- task: Bash@3
+  displayName: Execute Database Schema Script
+  inputs:
+    targetType: 'inline'
+    script: |
+      echo "=========================================="
+      echo "Executing Database Schema Deployment"
+      echo "=========================================="
+      echo "SQL Script: combined_scripts.sql"
+      echo "Database: $(dbName)"
+      echo "=========================================="
+      
+      export PGPASSWORD="$(dbAdminPassword)"
+      export PGSSLMODE="require"
+      
+      echo ""
+      echo "Running SQL script..."
+      
+      # Run without ON_ERROR_STOP first to allow cleanup statements to fail gracefully
+      if /usr/bin/psql -h "$(dbHost)" -p 5432 -d "$(dbName)" -U "$(dbAdminUser)" -f "$(Build.SourcesDirectory)/devops/db-templates/combined_scripts.sql" 2>&1; then
+        echo ""
+        echo "=========================================="
+        echo "✓ SCHEMA DEPLOYMENT: SUCCESS"
+        echo "=========================================="
+        echo "Database schema deployed successfully!"
+        echo "All tables and data created."
+        echo "=========================================="
+      else
+        EXIT_CODE=$?
+        echo ""
+        echo "=========================================="
+        echo "✗ SCHEMA DEPLOYMENT: FAILED"
+        echo "=========================================="
+        echo "SQL script execution failed with exit code: $EXIT_CODE"
+        echo "Check the error messages above."
+        echo "=========================================="
+        exit 1
+      fi

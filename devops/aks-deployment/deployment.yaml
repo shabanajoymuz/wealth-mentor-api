@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wealth-mentor-deployment
+  annotations:
+    reloader.stakater.com/auto: "true"
+  namespace: wealth-mentor
+  labels:
+    app: wealth-mentor
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: wealth-mentor
+  template:
+    metadata:
+      labels:
+        app: wealth-mentor
+    spec:
+      imagePullSecrets:
+        - name: acr-secret
+      containers:
+        - name: wealth-mentor
+          image: ${imgurl}
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 3000
+          env:
+            # Database Secrets from Azure Key Vault
+            - name: DB_SERVER
+              valueFrom:
+                secretKeyRef:
+                  name: dbserver-secret
+                  key: dbserver-key
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-username-secret
+                  key: postgresql-username-key
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-password-secret
+                  key: postgresql-password-key
+            - name: DB_DATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: dbdatabase-secret
+                  key: dbdatabase-key
+            # Application Secrets from Azure Key Vault
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: sessionsecret-secret
+                  key: sessionsecret-key
+            - name: DATA_ENCRYPTION_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: dataencryptionpassword-secret
+                  key: dataencryptionpassword-key
+            - name: NODE_ENV
+              valueFrom:
+                secretKeyRef:
+                  name: nodenv-secret
+                  key: nodenv-key
+            - name: SENTRY_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: sentrydsn-secret
+                  key: sentrydsn-key
+            - name: AZURE_TENANT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: azure-tenant-id-secret
+                  key: azure-tenant-id-key
+            - name: AZURE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: azure-client-id-secret
+                  key: azure-client-id-key
+            # Persistent Volume Mount environment variable
+            - name: FILE_MOUNT
+              value: "/mnt/wm-disk/"
+
+          volumeMounts:
+            - name: wealth-mentor-storage
+              mountPath: /mnt/wm-disk/
+      volumes:
+      - name: wealth-mentor-storage
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: azure-kv-wm-dev-frc-01-user-msi

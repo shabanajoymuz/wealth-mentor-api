@@ -1,0 +1,107 @@
+parameters:
+  - name: environment
+    type: string
+    default: "dev"
+
+steps:
+
+  - checkout: self
+    fetchDepth: 0
+    persistCredentials: true
+
+  - script: |
+      echo "Selected environment: ${{ parameters.environment }}"
+      echo "Using Image Tag: $(imageTag)"
+    displayName: "Print Selected Environment"
+
+  - task: Kubernetes@1
+    displayName: "Set kubectl context"
+    inputs:
+      connectionType: 'Azure Resource Manager'
+      azureSubscriptionEndpoint: $(armserviceconnection)
+      azureResourceGroup: $(resourcegroup)
+      kubernetesCluster: $(aksclustername)
+      command: 'login'
+
+  - script: |
+      kubectl get namespace $(k8sNamespace) || kubectl create namespace $(k8sNamespace)
+    displayName: "Ensure Namespace Exists"
+
+  - script: |
+      containeracrimgname="$(acrName)/$(imageName):$(imageTag)"
+      yamlFile="$(Build.SourcesDirectory)/devops/aks-deployment/deployment.yaml"
+      sed -i "s|\${imgurl}|$containeracrimgname|g" $yamlFile
+      echo "Updated Image: $containeracrimgname"
+    displayName: "Update Image in Deployment YAML"
+
+  # Apply all Kubernetes manifests in order
+  - task: Kubernetes@1
+    displayName: "Apply Namespace"
+    inputs:
+      connectionType: 'Azure Resource Manager'
+      azureSubscriptionEndpoint: $(armserviceconnection)
+      azureResourceGroup: $(resourcegroup)
+      kubernetesCluster: $(aksclustername)
+      command: apply
+      useConfigurationFile: true
+      configuration: $(Build.SourcesDirectory)/devops/aks-deployment/namespace.yaml
+
+  - task: Kubernetes@1
+    displayName: "Apply PVC"
+    inputs:
+      connectionType: 'Azure Resource Manager'
+      azureSubscriptionEndpoint: $(armserviceconnection)
+      azureResourceGroup: $(resourcegroup)
+      kubernetesCluster: $(aksclustername)
+      command: apply
+      useConfigurationFile: true
+      configuration: $(Build.SourcesDirectory)/devops/aks-deployment/pvc.yaml
+
+  - task: Kubernetes@1
+    displayName: "Apply SecretProviderClass"
+    inputs:
+      connectionType: 'Azure Resource Manager'
+      azureSubscriptionEndpoint: $(armserviceconnection)
+      azureResourceGroup: $(resourcegroup)
+      kubernetesCluster: $(aksclustername)
+      command: apply
+      useConfigurationFile: true
+      configuration: $(Build.SourcesDirectory)/devops/aks-deployment/secretproviderclass.yaml
+
+  - task: Kubernetes@1
+    displayName: "Deploy Application"
+    inputs:
+      connectionType: 'Azure Resource Manager'
+      azureSubscriptionEndpoint: $(armserviceconnection)
+      azureResourceGroup: $(resourcegroup)
+      kubernetesCluster: $(aksclustername)
+      command: apply
+      useConfigurationFile: true
+      configuration: $(Build.SourcesDirectory)/devops/aks-deployment/deployment.yaml
+
+  - script: |
+      kubectl rollout restart deployment wealth-mentor-deployment -n wealth-mentor
+      kubectl rollout status deployment wealth-mentor-deployment -n wealth-mentor
+    displayName: "Rollout Restart Wealth Mentor Deployment"
+
+  - task: Kubernetes@1
+    displayName: "Apply Service"
+    inputs:
+      connectionType: 'Azure Resource Manager'
+      azureSubscriptionEndpoint: $(armserviceconnection)
+      azureResourceGroup: $(resourcegroup)
+      kubernetesCluster: $(aksclustername)
+      command: apply
+      useConfigurationFile: true
+      configuration: $(Build.SourcesDirectory)/devops/aks-deployment/service.yaml
+
+  - task: Kubernetes@1
+    displayName: "Apply HTTPRoute"
+    inputs:
+      connectionType: 'Azure Resource Manager'
+      azureSubscriptionEndpoint: $(armserviceconnection)
+      azureResourceGroup: $(resourcegroup)
+      kubernetesCluster: $(aksclustername)
+      command: apply
+      useConfigurationFile: true
+      configuration: $(Build.SourcesDirectory)/devops/aks-deployment/http-route.yaml

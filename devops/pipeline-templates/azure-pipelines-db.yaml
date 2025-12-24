@@ -1,0 +1,54 @@
+trigger: none
+
+variables:
+- ${{ if eq(parameters.environment, 'sbx') }}:
+    - group: wm-sandbox
+- ${{ if eq(parameters.environment, 'dev') }}:
+    - group: wm-dev
+    - group: wm-dev-kv
+- ${{ if eq(parameters.environment, 'sit') }}:
+    - group: wm-sit
+- ${{ if eq(parameters.environment, 'uat') }}:
+    - group: wm-uat
+- ${{ if eq(parameters.environment, 'prod') }}:
+    - group: wm-prod
+
+parameters:
+  - name: environment
+    displayName: 'Select Environment'
+    type: string
+    default: 'dev'
+    values:
+      - sbx
+      - dev
+      - sit
+      - uat
+      - prod
+
+stages:
+  # Stage 1: Deploy Database
+  - stage: DeployDatabase
+    displayName: 'Deploy PostgreSQL Database'
+    jobs:
+      - job: DatabaseSetup
+        displayName: 'Setup Database Schema and Roles'
+        pool:
+          name: $(selfhostedagent)
+        steps:
+          - checkout: self
+            fetchDepth: 0
+            persistCredentials: true
+
+          - template: /devops/db-templates/postgres-db-template.yaml
+            parameters:
+              dbHost: '$(dbserver)'
+              dbAdminUser: '$(dbAdminUser)'
+              dbAdminPassword: '$(dbAdminPassword)'
+              dbName: '$(dbdatabase)'
+              dbUser: '$(dbUser)'
+              dbUserPassword: '$(dbUserPassword)'
+              dbRole: '$(dbRole)'
+              dbSchema: '$(dbSchema)'
+              resourceGroup: '$(resourcegroup)'
+              dbServerName: '$(dbserver)'
+              dropOldSchema: '$(dropOldSchema)'

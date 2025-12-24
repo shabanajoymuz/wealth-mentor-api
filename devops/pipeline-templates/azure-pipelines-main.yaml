@@ -1,0 +1,132 @@
+trigger: none
+
+variables:
+- ${{ if eq(parameters.environment, 'sbx') }}:
+    - group: wm-sandbox
+- ${{ if eq(parameters.environment, 'dev') }}:
+    - group: wm-dev
+    - group: wm-dev-kv
+- ${{ if eq(parameters.environment, 'sit') }}:
+    - group: wm-sit
+- ${{ if eq(parameters.environment, 'uat') }}:
+    - group: wm-uat
+- ${{ if eq(parameters.environment, 'prod') }}:
+    - group: wm-prod
+
+parameters:
+  - name: environment
+    displayName: 'Select Environment'
+    type: string
+    default: 'dev'
+    values:
+      - sbx
+      - dev
+      - sit
+      - uat
+      - prod
+
+stages:
+  # Stage 1: Create Kubernetes Secrets
+  - stage: CreateK8sSecrets
+    displayName: 'Create Kubernetes Secrets'
+    condition: succeeded()
+    jobs:
+      - job: CreateSecrets
+        displayName: 'Create wealth-mentor-secrets'
+        pool:
+          name: $(selfhostedagent)
+        steps:
+          - checkout: none
+
+          - task: Kubernetes@1
+            displayName: "Set kubectl context"
+            inputs:
+              connectionType: 'Azure Resource Manager'
+              azureSubscriptionEndpoint: $(armserviceconnection)
+              azureResourceGroup: $(resourcegroup)
+              kubernetesCluster: $(aksclustername)
+              command: 'login'
+
+          - script: |
+              kubectl get namespace $(k8sNamespace) || kubectl create namespace $(k8sNamespace)
+            displayName: "Ensure Namespace Exists"
+
+          - task: Bash@3
+            displayName: "Create or Update K8s Secrets"
+            inputs:
+              targetType: 'inline'
+              script: |
+                echo "=========================================="
+                echo "Creating Kubernetes Secrets"
+                echo "=========================================="
+                echo "Namespace: $(k8sNamespace)"
+                echo "Secret Name: wealth-mentor-secrets"
+                echo "=========================================="
+                
+                # Delete existing secrets if they exist
+                kubectl delete secret wealth-mentor-secrets --namespace=$(k8sNamespace) --ignore-not-found=true
+                kubectl delete secret acr-secret --namespace=$(k8sNamespace) --ignore-not-found=true
+                
+                # Extract ACR credentials from Key Vault secret (format: clientId,clientSecret)
+                ACR_CLIENT_ID=$(echo "$(dev-wm-sec-spncsv)" | cut -d',' -f1 | tr -d '[:space:]')
+                ACR_CLIENT_SECRET=$(echo "$(dev-wm-sec-spncsv)" | cut -d',' -f2 | tr -d '[:space:]')
+                
+                echo "ACR Client ID (first 8 chars): ${ACR_CLIENT_ID:0:8}..."
+                echo "ACR Secret length: ${#ACR_CLIENT_SECRET}"
+                
+                # Create ACR pull secret using service principal
+                kubectl create secret docker-registry acr-secret \
+                  --namespace=$(k8sNameSpace) \
+                  --docker-server=$(acrName).azurecr.io \
+                  --docker-username="$ACR_CLIENT_ID" \
+                  --docker-password="$ACR_CLIENT_SECRET"
+                
+                if [ $? -eq 0 ]; then
+                  echo "✓ ACR secret created successfully"
+                else
+                  echo "✗ Failed to create ACR secret"
+                  exit 1
+                fi
+                
+                # Create new secret with database and application credentials from Key Vault
+                kubectl create secret generic wealth-mentor-secrets \
+                  --namespace=$(k8sNamespace) \
+                  --from-literal=DB_SERVER='$(dbserver)' \
+                  --from-literal=DB_USERNAME='$(postgresql-username)' \
+                  --from-literal=DB_PASSWORD='$(postgresql-password)' \
+                  --from-literal=DB_DATABASE='$(dbdatabase)' \
+                  --from-literal=SESSION_SECRET='$(sessionsecret)' \
+                  --from-literal=DATA_ENCRYPTION_PASSWORD='$(dataencryptionpassword)' \
+                  --from-literal=NODE_ENV='$(nodenv)' \
+                  --from-literal=SENTRY_DSN='$(sentrydsn)'
+                
+                if [ $? -eq 0 ]; then
+                  echo ""
+                  echo "=========================================="
+                  echo "✓ SECRETS CREATION: SUCCESS"
+                  echo "=========================================="
+                  kubectl get secret wealth-mentor-secrets --namespace=$(k8sNamespace)
+                  kubectl get secret acr-secret --namespace=$(k8sNamespace)
+                  echo "=========================================="
+                else
+                  echo ""
+                  echo "=========================================="
+                  echo "✗ SECRETS CREATION: FAILED"
+                  echo "=========================================="
+                  exit 1
+                fi
+
+  # Stage 2: Deploy Application to AKS
+  - stage: DeployServices
+    displayName: 'Deploy Application to AKS'
+    dependsOn: CreateK8sSecrets
+    condition: succeeded()
+    jobs:
+      - job: K8sDeployment
+        displayName: 'Deploy to Kubernetes'
+        pool:
+          name: $(selfhostedagent)
+        steps:
+          - template: /devops/pipeline-templates/deploy.yaml
+            parameters:
+              environment: '${{ parameters.environment }}'
